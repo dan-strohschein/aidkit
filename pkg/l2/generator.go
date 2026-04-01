@@ -56,17 +56,69 @@ func BuildGeneratorPrompt(l1Aid *parser.AidFile, sourceDir string, depAids []*pa
 
 const generatorInstructions = `## Instructions
 
-Read the L1 AID to understand the API surface, then read the KEY source files. Produce a Layer 2 AID file that adds:
+Read the L1 AID to understand the API surface, then read the KEY source files. Produce an enriched AID file that **preserves ALL L1 content** and adds L2 semantic annotations.
+
+### CRITICAL: Preserve L1 Content
+
+Your output MUST include every @fn, @type, @trait, and @const entry from the L1 AID above — with their @sig, @params, @returns, @calls, @source_file, and @source_line fields intact. Do NOT drop or rewrite L1 entries. The @calls edges and @source_file/@source_line references are essential for the semantic graph and must be preserved exactly.
+
+For each L1 entry, you MAY enhance:
+- The @purpose field (explain WHY, not just WHAT)
+- Add @pre/@post conditions
+- Add @errors details
+- Add @thread_safety notes
+
+But you MUST keep: @fn name, @sig, @params, @calls, @source_file, @source_line unchanged.
+
+### Add L2 Blocks
+
+After (or between) the preserved L1 entries, add these new blocks:
 
 1. **@workflow blocks** — document major data flows with numbered steps
-2. **Enhanced @purpose** — explain WHY, not just WHAT
-3. **@invariants with [src:] references** — constraints that always hold
-4. **@antipatterns with [src:] references** — common mistakes to avoid
-5. **@pre/@post with [src:] references** — preconditions and postconditions
+2. **@invariants with [src:] references** — constraints that always hold
+3. **@antipatterns with [src:] references** — common mistakes to avoid
+4. **@error_map blocks** — if the module defines error sentinel values or has complex error handling, document the error taxonomy (see format below)
+5. **@lock blocks** — if the module uses mutexes, RWMutexes, channels as semaphores, or atomic operations for concurrency control, document each lock (see format below)
 
 For EVERY semantic claim, include a [src: relative/path:LINE] or [src: relative/path:START-END] reference.
 
-Start the output with:
+### @error_map format
+
+Use when a module defines error sentinel values (e.g., ErrOutOfOrder, ErrNotFound) and callers handle them differently. Each entry documents one error path.
+
+` + "```" + `
+@error_map <name>
+@purpose <what this error group covers>
+@entries
+  <ErrorName> — <when it occurs> | <classification> | <metric> | <caller_behavior> [src: file:LINE]
+  <ErrorName> — <when it occurs> | <classification> | <metric> | <caller_behavior> [src: file:LINE]
+` + "```" + `
+
+Classification values: retriable, fatal, fatal_for_batch, silent_drop, logged_only
+If no metric is associated, use "none". If caller behavior varies, describe the most common path.
+
+### @lock format
+
+Use when a module contains sync.Mutex, sync.RWMutex, channel semaphores, or atomic-based locks.
+
+` + "```" + `
+@lock <LockName>
+@kind <sync.Mutex | sync.RWMutex | chan struct{} | atomic | sync.Cond>
+@purpose <what data/invariant this lock protects>
+@protects <specific fields or state guarded>
+@acquired_by [<Function1>, <Function2>]
+@ordering <lock ordering constraints, e.g., "acquire AFTER BundleOperationLock, BEFORE rotationLocks">
+@deadlock_avoidance <strategy used, e.g., "released before disk I/O", "sorted acquisition order">
+@source_file <relative/path>
+@source_line <line number>
+` + "```" + `
+
+Only document locks that are architecturally significant — skip trivial internal mutexes on small helper structs.
+
+### Output format
+
+Start the output with the module header, then include ALL L1 entries (preserved), then your L2 additions:
+
 ` + "```" + `
 @module <module-name>
 @lang <language>
@@ -74,9 +126,42 @@ Start the output with:
 @aid_status draft
 @aid_generated_by layer2-generator
 @depends [<dependency-packages>]
+
+---
+
+[ALL @const entries from L1, preserved exactly]
+
+---
+
+[ALL @type/@trait entries from L1, preserved exactly, with enhanced @purpose]
+
+---
+
+[ALL @fn entries from L1, preserved exactly with @sig, @calls, @source_file, @source_line]
+[You may add @pre, @post, @errors, @thread_safety to existing @fn entries]
+
+---
+
+[NEW @workflow blocks — your L2 additions]
+
+---
+
+[NEW @invariants block — your L2 additions]
+
+---
+
+[NEW @antipatterns block — your L2 additions]
+
+---
+
+[NEW @error_map blocks — your L2 additions]
+
+---
+
+[NEW @lock blocks — your L2 additions]
 ` + "```" + `
 
-Focus on the MOST IMPORTANT architectural knowledge — the stuff that would take hours to figure out from reading code. Don't document trivial getters.
+Focus on the MOST IMPORTANT architectural knowledge — the stuff that would take hours to figure out from reading code. Don't document trivial getters. But DO preserve every L1 entry even if you have nothing to add to it.
 
 DO NOT read CLAUDE.md or README.md.
 `
