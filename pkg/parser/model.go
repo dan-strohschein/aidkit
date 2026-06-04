@@ -35,12 +35,17 @@ type Header struct {
 	AidGeneratedBy string
 	AidReviewedBy  string
 	AidVersion     string
+	Engine         string            // @engine — dataflow framework (Tier 4): langgraph, pipecat, lcel, etc.
+	Checkpointer   string            // @checkpointer — persistence backend for agent/graph state (Tier 4)
 	Extra          map[string]string // Unknown fields (forward compatibility)
 }
 
-// Entry represents a single API entry: @fn, @type, @trait, or @const.
+// Entry represents a single API entry. Kind is the opening keyword: the Tier 1/2
+// kinds "fn", "type", "trait", "const"; the Tier 4 kinds "graph", "tool",
+// "agent", "prompt", "model"; or, for forward compatibility (spec §9.4), any
+// other unrecognized entry-opening keyword (Kind = the keyword verbatim).
 type Entry struct {
-	Kind   string           // "fn", "type", "trait", "const"
+	Kind   string           // Entry-opening keyword (see above)
 	Name   string           // Entry name from the opening field value
 	Fields map[string]Field // All fields on this entry, keyed by field name
 }

@@ -182,6 +182,128 @@ func TestParseWorkflow(t *testing.T) {
 	}
 }
 
+func TestParseTier4Entries(t *testing.T) {
+	input := `@module agents/loop
+@lang python
+@version 0.1.0
+@aid_version 0.3
+@engine langgraph
+@checkpointer postgres — PostgresSaver; threads keyed by thread_id
+
+---
+
+@graph agent_loop
+@purpose Reason-act-observe loop until the model stops calling tools
+@engine langgraph
+@state AgentState
+@entry plan
+@nodes
+  plan: planner_node — LLM selects the next action [Llm]
+  act: tool_executor — runs the selected tool [Tool]
+@edges
+  act -> plan
+@conditional_edges
+  plan: should_continue -> act | END — act if last message has a tool call
+
+---
+
+@tool web_search
+@purpose Search the web and return ranked results
+@sig (query: str, k?: int) -> [SearchResult] ! SearchError
+@invoked_by llm
+@effects [Net, Tool]
+@determinism nondeterministic
+
+---
+
+@agent researcher
+@purpose Gathers and summarizes web sources
+@model planner_llm
+@tools [web_search, fetch_url]
+@handoffs [writer]
+@autonomy supervised
+@output ResearchReport
+
+---
+
+@model planner_llm
+@purpose LLM used for planning
+@provider anthropic
+@model_id claude-opus-4-8
+@structured_output AgentDecision
+`
+	f, warns, err := ParseString(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(warns) > 0 {
+		t.Errorf("unexpected warnings: %v", warns)
+	}
+	if f.Header.Engine != "langgraph" {
+		t.Errorf("engine = %q, want langgraph", f.Header.Engine)
+	}
+	if f.Header.Checkpointer == "" {
+		t.Errorf("checkpointer not parsed")
+	}
+	wantKinds := map[string]bool{"graph": false, "tool": false, "agent": false, "model": false}
+	for _, e := range f.Entries {
+		if _, ok := wantKinds[e.Kind]; ok {
+			wantKinds[e.Kind] = true
+		}
+	}
+	for k, found := range wantKinds {
+		if !found {
+			t.Errorf("missing %s entry", k)
+		}
+	}
+	// Spot-check the graph entry's block fields.
+	var gph *Entry
+	for i := range f.Entries {
+		if f.Entries[i].Kind == "graph" {
+			gph = &f.Entries[i]
+		}
+	}
+	if gph == nil {
+		t.Fatal("no graph entry")
+	}
+	if gph.Name != "agent_loop" {
+		t.Errorf("graph name = %q", gph.Name)
+	}
+	if nodes := gph.Fields["nodes"]; len(nodes.Lines) != 2 {
+		t.Errorf("graph nodes lines = %d, want 2", len(nodes.Lines))
+	}
+	if ce := gph.Fields["conditional_edges"]; len(ce.Lines) != 1 {
+		t.Errorf("conditional_edges lines = %d, want 1", len(ce.Lines))
+	}
+}
+
+func TestParseUnknownEntryKeyword(t *testing.T) {
+	// Forward compatibility (spec §9.4): an unrecognized entry-opening keyword
+	// parses as a generic entry rather than being dropped.
+	input := `@module test/mod
+@lang go
+@aid_version 0.9
+
+---
+
+@widget gizmo
+@purpose A future construct cartograph does not know yet
+`
+	f, warns, err := ParseString(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(warns) > 0 {
+		t.Errorf("unexpected warnings: %v", warns)
+	}
+	if len(f.Entries) != 1 {
+		t.Fatalf("entries = %d, want 1", len(f.Entries))
+	}
+	if f.Entries[0].Kind != "widget" || f.Entries[0].Name != "gizmo" {
+		t.Errorf("entry = %+v, want kind=widget name=gizmo", f.Entries[0])
+	}
+}
+
 func TestParseMultipleEntries(t *testing.T) {
 	input := `@module test/mod
 @lang go

@@ -20,13 +20,21 @@ const (
 	stateDone
 )
 
-// Entry-starting field names — these start new blocks when seen in stateEntry
+// Entry-starting field names — these start new blocks when seen in stateEntry.
+// Includes the Tier 1/2 entries, @workflow (Tier 3), and the Tier 4 agentic
+// entries (@graph/@tool/@agent/@prompt/@model). Any other keyword that opens a
+// section is handled by the generic fallback in stateEntry (spec §9.4).
 var entryKinds = map[string]string{
 	"fn":       "fn",
 	"type":     "type",
 	"trait":    "trait",
 	"const":   "const",
 	"workflow": "workflow",
+	"graph":    "graph",
+	"tool":     "tool",
+	"agent":    "agent",
+	"prompt":   "prompt",
+	"model":    "model",
 }
 
 // Annotation-starting field names (module-level Tier 2.5 blocks)
@@ -172,11 +180,16 @@ func Parse(r io.Reader) (*AidFile, []Warning, error) {
 					}
 					state = stateFieldValue
 				} else {
-					// Field before entry declaration — warning
-					warnings = append(warnings, Warning{
-						Line:    lineNum,
-						Message: fmt.Sprintf("field @%s before entry declaration", fieldName),
-					})
+					// Unrecognized entry-opening keyword. Per spec §9.4, treat it
+					// as a generic entry (Kind = the keyword) so forward-compatible
+					// files still parse rather than dropping the block.
+					currentEntry = &Entry{
+						Kind:   fieldName,
+						Name:   value,
+						Fields: make(map[string]Field),
+					}
+					currentFieldName = fieldName
+					state = stateFieldValue
 				}
 
 			case LineComment, LineBlank:
@@ -265,6 +278,10 @@ func setHeaderField(h *Header, name, value string) {
 		h.AidReviewedBy = value
 	case "aid_version":
 		h.AidVersion = value
+	case "engine":
+		h.Engine = value
+	case "checkpointer":
+		h.Checkpointer = value
 	default:
 		h.Extra[name] = value
 	}
